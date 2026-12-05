@@ -35,6 +35,8 @@ public class PureBlackActivity extends AppCompatActivity {
   private final boolean hasShizukuPermission = ShizukuUtils.hasPermission();
   private IInputManager inputManager;
   private boolean useRealScreenOff;
+  private final Handler mainHandler = new Handler();
+  private int screenOffAttempts;
 
   public static class ExitReceiver extends BroadcastReceiver {
     @Override
@@ -202,19 +204,30 @@ public class PureBlackActivity extends AppCompatActivity {
   }
 
   private void _powerOffScreen() {
-    if (useRealScreenOff && State.userService != null) {
-      try {
-        State.userService.startListenVolumeKey();
-        State.userService.setScreenPower(SurfaceControl.POWER_MODE_OFF);
-      } catch (RemoteException e) {
-        State.log("powerOffScreen failed: " + e.getMessage());
+    if (!useRealScreenOff || isFinishing() || isDestroyed()) {
+      return;
+    }
+    if (State.userService == null) {
+      if (screenOffAttempts++ < 20) {
+        mainHandler.postDelayed(this::_powerOffScreen, 200);
+      } else {
+        State.log("powerOffScreen failed: user service not connected");
       }
+      return;
+    }
+    try {
+      State.userService.startListenVolumeKey();
+      State.userService.setScreenPower(SurfaceControl.POWER_MODE_OFF);
+      State.log("real screen off requested");
+    } catch (RemoteException e) {
+      State.log("powerOffScreen failed: " + e.getMessage());
     }
   }
 
   @Override
   public void onDestroy() {
     super.onDestroy();
+    mainHandler.removeCallbacksAndMessages(null);
     State.isInPureBlackActivity = null;
     if (useRealScreenOff && State.userService != null) {
       try {

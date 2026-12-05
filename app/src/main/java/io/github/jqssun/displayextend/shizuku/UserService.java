@@ -89,6 +89,9 @@ public class UserService extends IUserService.Stub {
 
   public void setScreenPower(int powerMode) {
     Log.i("UserService", "try to setScreenPower: " + powerMode);
+    if (Build.VERSION.SDK_INT >= 35 && _setScreenPowerByShell(powerMode)) {
+      return;
+    }
     IDisplayManager displayManager =
         IDisplayManager.Stub.asInterface(
             SystemServiceHelper.getSystemService(Context.DISPLAY_SERVICE));
@@ -130,6 +133,21 @@ public class UserService extends IUserService.Stub {
         SurfaceControl.setDisplayPowerMode(d, powerMode);
         Log.i("UserService", "setDisplayPowerMode success");
       }
+    }
+  }
+
+  private boolean _setScreenPowerByShell(int powerMode) {
+    try {
+      _exec(
+          "cmd",
+          "display",
+          powerMode == SurfaceControl.POWER_MODE_OFF ? "power-off" : "power-reset",
+          "0");
+      Log.i("UserService", "cmd display power " + powerMode + " success");
+      return true;
+    } catch (Throwable e) {
+      Log.e("UserService", "cmd display power " + powerMode + " failed", e);
+      return false;
     }
   }
 
