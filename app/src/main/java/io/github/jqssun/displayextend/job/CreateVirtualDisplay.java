@@ -29,6 +29,7 @@ public class CreateVirtualDisplay {
   private static final int VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP = 1 << 11;
   private static final int VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 << 12;
   private static final int VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED = 1 << 13;
+  private static final int VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 << 14;
   private static final int VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 << 15;
 
   public static VirtualDisplay createVirtualDisplay(
@@ -109,8 +110,9 @@ public class CreateVirtualDisplay {
   }
 
   private static int getFlags(VirtualDisplayArgs virtualDisplayArgs, boolean ownContentOnly) {
-    int flags = VIRTUAL_DISPLAY_FLAG_PUBLIC | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
-    if (ownContentOnly) {
+    int flags = VIRTUAL_DISPLAY_FLAG_PUBLIC;
+    flags |= VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
+    if (ownContentOnly && Build.VERSION.SDK_INT < 37) {
       flags |= VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
     }
     if (virtualDisplayArgs.rotatesWithContent) {
@@ -123,7 +125,7 @@ public class CreateVirtualDisplay {
               | VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
               | VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED;
       if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
-        flags |= VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
+        flags |= VIRTUAL_DISPLAY_FLAG_OWN_FOCUS | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
       }
     }
     return flags;

@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import io.github.jqssun.displayextend.AppDisplayHostService;
 import io.github.jqssun.displayextend.Pref;
 import io.github.jqssun.displayextend.PureBlackActivity;
 import io.github.jqssun.displayextend.R;
@@ -38,6 +39,16 @@ public class DisplayMonitor {
           @Override
           public void onDisplayRemoved(int displayId) {
             State.log("display removed, displayId: " + displayId);
+            if (displayId == State.appCastVirtualDisplayId) {
+              State.appCastVirtualDisplay = null;
+              State.appCastVirtualDisplayId = -1;
+            }
+            if (displayId == State.appCastHostDisplayId) {
+              Context context = State.currentActivity.get();
+              if (context != null) {
+                AppDisplayHostService.stop(context);
+              }
+            }
             if (State.floatingButtonService != null) {
               State.floatingButtonService.onDisplayRemoved(displayId);
             }

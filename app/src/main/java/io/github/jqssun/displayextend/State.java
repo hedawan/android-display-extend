@@ -54,9 +54,13 @@ public class State {
   private static MediaProjection mediaProjection;
   public static MediaProjection mediaProjectionInUse;
   public static int lastSingleAppDisplay;
+  public static String lastSingleAppPackage;
   public static volatile IUserService userService;
   public static VirtualDisplay managedVirtualDisplay;
   public static int managedVirtualDisplayHostDisplayId = -1;
+  public static VirtualDisplay appCastVirtualDisplay;
+  public static int appCastHostDisplayId = -1;
+  public static int appCastVirtualDisplayId = -1;
   public static int mirrorDisplayId = -1;
   public static FloatingButtonService floatingButtonService;
   public static Activity isInPureBlackActivity = null;

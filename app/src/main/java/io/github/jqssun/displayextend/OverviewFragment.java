@@ -189,7 +189,8 @@ public class OverviewFragment extends Fragment {
     List<Display> displayList = new ArrayList<>();
     for (Display d : displays) {
       if (d.getDisplayId() != State.managedVirtualDisplayHostDisplayId
-          && d.getDisplayId() != State.mirrorDisplayId) {
+          && d.getDisplayId() != State.mirrorDisplayId
+          && d.getDisplayId() != State.appCastVirtualDisplayId) {
         displayList.add(d);
       }
     }

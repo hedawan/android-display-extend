@@ -440,6 +440,7 @@ public class SettingsFragment extends Fragment {
     MediaProjectionService.isStarting = false;
     context.stopService(new Intent(context, MediaProjectionService.class));
     context.stopService(new Intent(context, FloatingButtonService.class));
+    AppDisplayHostService.stop(context);
 
     Intent touchpadIntent = new Intent(context, TouchpadAccessibilityService.class);
     touchpadIntent.setAction(TouchpadAccessibilityService.class.getName());
@@ -450,8 +451,12 @@ public class SettingsFragment extends Fragment {
     }
     ManagedVirtualDisplayActivity.stopVirtualDisplay();
     State.managedVirtualDisplayHostDisplayId = -1;
+    State.appCastVirtualDisplay = null;
+    State.appCastHostDisplayId = -1;
+    State.appCastVirtualDisplayId = -1;
     State.mirrorDisplayId = -1;
     State.lastSingleAppDisplay = 0;
+    State.lastSingleAppPackage = null;
 
     if (State.isInPureBlackActivity != null) {
       State.isInPureBlackActivity.finish();
@@ -477,7 +482,7 @@ public class SettingsFragment extends Fragment {
     IWindowManager windowManager = ServiceUtils.getWindowManager();
     for (Display display : displayManager.getDisplays()) {
       int displayId = display.getDisplayId();
-      if (displayId == Display.DEFAULT_DISPLAY) {
+      if (displayId == Display.DEFAULT_DISPLAY || displayId == State.appCastVirtualDisplayId) {
         continue;
       }
 

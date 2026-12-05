@@ -1,6 +1,8 @@
 package android.view;
 
 public class DisplayInfo {
+  public int type;
+  public int flags;
   public DisplayAddress address;
   public String uniqueId;
   public int rotation;
@@ -11,4 +13,5 @@ public class DisplayInfo {
   public Display.Mode[] appsSupportedModes;
   public float refreshRateOverride;
   public int installOrientation;
+  public boolean canHostTasks;
 }

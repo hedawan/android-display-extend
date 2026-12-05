@@ -25,14 +25,17 @@ import android.os.SystemClock;
 import android.permission.IPermissionManager;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.DisplayInfo;
 import android.view.IWindowManager;
 import android.view.Surface;
 import android.widget.Toast;
 import dev.rikka.tools.refine.Refine;
+import io.github.jqssun.displayextend.AppDisplayHostService;
 import io.github.jqssun.displayextend.FloatingButtonService;
 import io.github.jqssun.displayextend.Pref;
 import io.github.jqssun.displayextend.R;
 import io.github.jqssun.displayextend.State;
+import io.github.jqssun.displayextend.TaskDisplayKeeper;
 import io.github.jqssun.displayextend.TaskInfoCompat;
 import io.github.jqssun.displayextend.job.BindAllExternalInputToDisplay;
 import java.util.List;
@@ -45,6 +48,7 @@ public class ServiceUtils {
   // default display and then moving the root task bypasses that check, but the move has to wait
   // for the app's launch/splash activity chain to settle or the task can bounce back.
   private static final long MOVE_TASK_SETTLE_MS = 1500;
+  private static final long MOVE_TASK_SETTLE_VIRTUAL_MS = 100;
   private static final long MOVE_TASK_TIMEOUT_MS = 6000;
   private static final long MOVE_TASK_POLL_MS = 100;
   private static final Handler MOVE_TASK_HANDLER = new Handler(Looper.getMainLooper());
@@ -232,7 +236,19 @@ public class ServiceUtils {
     if (display == null) {
       return;
     }
+    if (targetDisplayId != Display.DEFAULT_DISPLAY
+        && targetDisplayId == State.appCastVirtualDisplayId) {
+      launchPackageOnDisplay(context, packageName, targetDisplayId);
+      return;
+    }
     applyMatchPhoneDisplayConfig(context, targetDisplayId);
+    if (_tryHostOnVirtualDisplay(context, packageName, targetDisplayId)) {
+      return;
+    }
+    if (targetDisplayId != Display.DEFAULT_DISPLAY) {
+      State.lastSingleAppPackage = packageName;
+      TaskDisplayKeeper.stop();
+    }
     _launchPackage(context, packageName, targetDisplayId);
     if (android.os.Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
       _launchPackage(context, packageName, targetDisplayId);
@@ -243,6 +259,87 @@ public class ServiceUtils {
       } else {
         io.github.jqssun.displayextend.Pref.setFloatingButton(display.getName(), false);
       }
+    }
+  }
+
+  /** Launch on an already-created display without trying to wrap it in another virtual display. */
+  public static void launchPackageOnDisplay(
+      Context context, String packageName, int targetDisplayId) {
+    if (targetDisplayId != Display.DEFAULT_DISPLAY) {
+      State.lastSingleAppPackage = packageName;
+      TaskDisplayKeeper.stop();
+    }
+    if (targetDisplayId != Display.DEFAULT_DISPLAY && ShizukuUtils.hasPermission()) {
+      PackageManager packageManager = context.getPackageManager();
+      Intent launchIntent = null;
+      try {
+        launchIntent = packageManager.getLaunchIntentForPackage(packageName);
+      } catch (Throwable e) {
+        State.log("cannot resolve launch intent for " + packageName + ": " + e.getMessage());
+      }
+      if (launchIntent != null && launchIntent.getComponent() != null) {
+        _launchPackageByMovingTask(
+            context, launchIntent.getComponent(), targetDisplayId, MOVE_TASK_SETTLE_VIRTUAL_MS);
+        return;
+      }
+    }
+    _launchPackage(context, packageName, targetDisplayId);
+  }
+
+  private static boolean _tryHostOnVirtualDisplay(
+      Context context, String packageName, int targetDisplayId) {
+    if (!_shouldHostOnVirtualDisplay(targetDisplayId)) {
+      return false;
+    }
+    State.lastSingleAppPackage = packageName;
+    TaskDisplayKeeper.stop();
+    int existingVirtualDisplayId = AppDisplayHostService.getActiveVirtualDisplayId(targetDisplayId);
+    if (existingVirtualDisplayId > 0) {
+      State.log(
+          "reusing cast virtual display "
+              + existingVirtualDisplayId
+              + " for "
+              + packageName);
+      launchPackageOnDisplay(context, packageName, existingVirtualDisplayId);
+      return true;
+    }
+    if (AppDisplayHostService.start(context, targetDisplayId, packageName)) {
+      State.log(
+          "starting cast virtual display for "
+              + packageName
+              + " on physical display "
+              + targetDisplayId);
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean _shouldHostOnVirtualDisplay(int displayId) {
+    if (Build.VERSION.SDK_INT < 37
+        || displayId == Display.DEFAULT_DISPLAY
+        || !ShizukuUtils.hasPermission()) {
+      return false;
+    }
+    try {
+      DisplayInfo displayInfo = getDisplayManager().getDisplayInfo(displayId);
+      // Display.TYPE_EXTERNAL, the constant is hidden from the public SDK
+      return displayInfo != null && displayInfo.type == 2 && !displayInfo.canHostTasks;
+    } catch (Throwable e) {
+      State.log("failed to inspect display " + displayId + ": " + e.getMessage());
+      return false;
+    }
+  }
+
+  public static void focusDisplay(int displayId) {
+    if (displayId == Display.DEFAULT_DISPLAY
+        || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      return;
+    }
+    try {
+      getActivityTaskManager().focusTopTask(displayId);
+      State.log("focused display " + displayId);
+    } catch (Throwable e) {
+      State.log("failed to focus display " + displayId + ": " + e.getMessage());
     }
   }
 
@@ -345,6 +442,11 @@ public class ServiceUtils {
 
   private static void _launchPackageByMovingTask(
       Context context, ComponentName componentName, int targetDisplayId) {
+    _launchPackageByMovingTask(context, componentName, targetDisplayId, MOVE_TASK_SETTLE_MS);
+  }
+
+  private static void _launchPackageByMovingTask(
+      Context context, ComponentName componentName, int targetDisplayId, long settleMs) {
     Context appContext = context.getApplicationContext();
     if (appContext == null) {
       appContext = context;
@@ -368,7 +470,7 @@ public class ServiceUtils {
     Context finalContext = appContext;
     MOVE_TASK_HANDLER.postDelayed(
         () -> _movePackageTaskWhenReady(finalContext, packageName, targetDisplayId, deadline),
-        MOVE_TASK_SETTLE_MS);
+        settleMs);
   }
 
   private static void _movePackageTaskWhenReady(
@@ -446,11 +548,21 @@ public class ServiceUtils {
   }
 
   private static void _onLaunchSucceeded(int targetDisplayId) {
+    if (targetDisplayId != Display.DEFAULT_DISPLAY
+        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      try {
+        ServiceUtils.getActivityTaskManager().focusTopTask(targetDisplayId);
+        State.log("focused display " + targetDisplayId);
+      } catch (Throwable e) {
+        State.log("failed to focus display " + targetDisplayId + ": " + e.getMessage());
+      }
+    }
     if (Pref.getAutoBindInput()) {
       State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
     }
     if (targetDisplayId != Display.DEFAULT_DISPLAY) {
       State.lastSingleAppDisplay = targetDisplayId;
+      TaskDisplayKeeper.start();
       State.refreshUI();
     }
   }

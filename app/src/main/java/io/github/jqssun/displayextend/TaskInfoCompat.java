@@ -1,5 +1,6 @@
 package io.github.jqssun.displayextend;
 
+import android.app.ActivityManager;
 import android.app.ActivityTaskManager;
 import android.app.WindowConfiguration;
 import android.content.ComponentName;
@@ -19,6 +20,10 @@ public final class TaskInfoCompat {
   }
 
   public static int getDisplayId(ActivityTaskManager.RootTaskInfo taskInfo) {
+    return _readInt(taskInfo, "displayId", 0);
+  }
+
+  public static int getDisplayId(ActivityManager.RunningTaskInfo taskInfo) {
     return _readInt(taskInfo, "displayId", 0);
   }
 
