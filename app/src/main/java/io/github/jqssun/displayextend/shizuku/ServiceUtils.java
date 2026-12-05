@@ -3,6 +3,7 @@ package io.github.jqssun.displayextend.shizuku;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.ActivityOptionsHidden;
+import android.app.ActivityTaskManager;
 import android.app.IActivityManager;
 import android.app.IActivityTaskManager;
 import android.app.PendingIntent;
@@ -17,6 +18,9 @@ import android.hardware.display.IDisplayManager;
 import android.hardware.input.IInputManager;
 import android.media.IAudioService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.permission.IPermissionManager;
 import android.view.Display;
 import android.view.IWindowManager;
@@ -26,6 +30,7 @@ import io.github.jqssun.displayextend.FloatingButtonService;
 import io.github.jqssun.displayextend.Pref;
 import io.github.jqssun.displayextend.R;
 import io.github.jqssun.displayextend.State;
+import io.github.jqssun.displayextend.TaskInfoCompat;
 import io.github.jqssun.displayextend.job.BindAllExternalInputToDisplay;
 import java.util.List;
 import rikka.shizuku.ShizukuBinderWrapper;
@@ -33,6 +38,13 @@ import rikka.shizuku.SystemServiceHelper;
 
 public class ServiceUtils {
   private static final int WINDOWING_MODE_FULLSCREEN = 1;
+  // Android 17 blocks startActivity() on displays with canHostTasks=false. Launching on the
+  // default display and then moving the root task bypasses that check, but the move has to wait
+  // for the app's launch/splash activity chain to settle or the task can bounce back.
+  private static final long MOVE_TASK_SETTLE_MS = 1500;
+  private static final long MOVE_TASK_TIMEOUT_MS = 6000;
+  private static final long MOVE_TASK_POLL_MS = 100;
+  private static final Handler MOVE_TASK_HANDLER = new Handler(Looper.getMainLooper());
 
   private static IActivityManager activityManager;
   private static IActivityTaskManager activityTaskManager;
@@ -157,10 +169,6 @@ public class ServiceUtils {
         io.github.jqssun.displayextend.Pref.setFloatingButton(display.getName(), false);
       }
     }
-    if (targetDisplayId != Display.DEFAULT_DISPLAY) {
-      State.lastSingleAppDisplay = targetDisplayId;
-      State.refreshUI();
-    }
   }
 
   private static void _launchPackage(Context context, String packageName, int targetDisplayId) {
@@ -197,43 +205,178 @@ public class ServiceUtils {
       ActivityOptions options = ActivityOptions.makeBasic();
       options.setLaunchDisplayId(targetDisplayId);
       context.startActivity(launchIntent, options.toBundle());
-      if (Pref.getAutoBindInput()) {
-        State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
-      }
+      _onLaunchSucceeded(targetDisplayId);
     }
   }
 
   private static void launchAppWithShizuku(
       String packageName, Context context, int targetDisplayId) {
+    PackageManager packageManager = context.getPackageManager();
+    Intent launchIntent;
+    try {
+      launchIntent = packageManager.getLaunchIntentForPackage(packageName);
+    } catch (Throwable e) {
+      State.log("Shizuku launch app failed, cannot resolve " + packageName + ": " + e.getMessage());
+      Toast.makeText(context, context.getString(R.string.shizuku_launch_failed), Toast.LENGTH_SHORT)
+          .show();
+      return;
+    }
+    if (launchIntent == null || launchIntent.getComponent() == null) {
+      State.log("Shizuku launch app failed, no launch activity: " + packageName);
+      Toast.makeText(context, context.getString(R.string.shizuku_launch_failed), Toast.LENGTH_SHORT)
+          .show();
+      return;
+    }
+
+    ComponentName componentName = launchIntent.getComponent();
+    int result = _startPackageOnDisplay(componentName, targetDisplayId);
+    if (result >= 0) {
+      State.log("Shizuku launch app success: " + packageName);
+      _onLaunchSucceeded(targetDisplayId);
+      return;
+    }
+
+    State.log(
+        "Shizuku launch app on display "
+            + targetDisplayId
+            + " failed, result: "
+            + result
+            + ", falling back to task move");
+    if (targetDisplayId != Display.DEFAULT_DISPLAY && ShizukuUtils.hasPermission()) {
+      _launchPackageByMovingTask(context, componentName, targetDisplayId);
+      return;
+    }
+    Toast.makeText(context, context.getString(R.string.shizuku_launch_failed), Toast.LENGTH_SHORT)
+        .show();
+  }
+
+  private static int _startPackageOnDisplay(ComponentName componentName, int targetDisplayId) {
     try {
       Intent intent = new Intent(Intent.ACTION_MAIN);
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       intent.addCategory(Intent.CATEGORY_LAUNCHER);
-      PackageManager packageManager = context.getPackageManager();
-      ComponentName componentName =
-          packageManager.getLaunchIntentForPackage(packageName).getComponent();
       intent.setComponent(componentName);
-      intent.setPackage(packageName);
+      intent.setPackage(componentName.getPackageName());
       ActivityOptions options = ActivityOptions.makeBasic();
       options.setLaunchDisplayId(targetDisplayId);
       ActivityOptionsHidden optionsHidden = Refine.unsafeCast(options);
       optionsHidden.setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN);
-      int result = ServiceUtils.startActivity(intent, options);
-      if (result < 0) {
+      return ServiceUtils.startActivity(intent, options);
+    } catch (Throwable e) {
+      State.log("failed to build launch activity: " + e.getMessage());
+      return -1;
+    }
+  }
+
+  private static void _launchPackageByMovingTask(
+      Context context, ComponentName componentName, int targetDisplayId) {
+    Context appContext = context.getApplicationContext();
+    if (appContext == null) {
+      appContext = context;
+    }
+    String packageName = componentName.getPackageName();
+    int result = _startPackageOnDisplay(componentName, Display.DEFAULT_DISPLAY);
+    if (result < 0) {
+      Toast.makeText(
+              appContext, appContext.getString(R.string.shizuku_launch_failed), Toast.LENGTH_SHORT)
+          .show();
+      State.log(
+          "Shizuku launch app failed, could not start "
+              + packageName
+              + " on default display, result: "
+              + result);
+      return;
+    }
+
+    State.log("started " + packageName + " on default display, waiting to move task");
+    long deadline = SystemClock.uptimeMillis() + MOVE_TASK_TIMEOUT_MS;
+    Context finalContext = appContext;
+    MOVE_TASK_HANDLER.postDelayed(
+        () -> _movePackageTaskWhenReady(finalContext, packageName, targetDisplayId, deadline),
+        MOVE_TASK_SETTLE_MS);
+  }
+
+  private static void _movePackageTaskWhenReady(
+      Context context, String packageName, int targetDisplayId, long deadline) {
+    int taskId = _findRootTaskId(packageName, Display.DEFAULT_DISPLAY);
+    if (taskId >= 0) {
+      try {
+        ServiceUtils.getActivityTaskManager().moveRootTaskToDisplay(taskId, targetDisplayId);
+        State.log(
+            "moved root task " + taskId + " (" + packageName + ") to display " + targetDisplayId);
+        _onLaunchSucceeded(targetDisplayId);
+      } catch (Throwable e) {
         Toast.makeText(
                 context, context.getString(R.string.shizuku_launch_failed), Toast.LENGTH_SHORT)
             .show();
-        State.log("Shizuku launch app failed, result: " + result);
-      } else {
-        State.log("Shizuku launch app success: " + packageName);
+        State.log(
+            "Shizuku launch app failed, could not move task "
+                + taskId
+                + " to display "
+                + targetDisplayId
+                + ": "
+                + e.getMessage());
       }
-      if (Pref.getAutoBindInput()) {
-        State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
-      }
-    } catch (Exception e) {
+      return;
+    }
+
+    if (SystemClock.uptimeMillis() >= deadline) {
       Toast.makeText(context, context.getString(R.string.shizuku_launch_failed), Toast.LENGTH_SHORT)
           .show();
-      State.log("Shizuku launch app failed: " + e.getMessage());
+      State.log("Shizuku launch app failed, timed out waiting for " + packageName + " task");
+      return;
+    }
+    MOVE_TASK_HANDLER.postDelayed(
+        () -> _movePackageTaskWhenReady(context, packageName, targetDisplayId, deadline),
+        MOVE_TASK_POLL_MS);
+  }
+
+  private static int _findRootTaskId(String packageName, int displayId) {
+    try {
+      List<ActivityTaskManager.RootTaskInfo> taskInfos =
+          ServiceUtils.getActivityTaskManager().getAllRootTaskInfosOnDisplay(displayId);
+      int bestTaskId = -1;
+      long bestLastActiveTime = Long.MIN_VALUE;
+      boolean bestFocused = false;
+      for (ActivityTaskManager.RootTaskInfo taskInfo : taskInfos) {
+        if (!TaskInfoCompat.isRunning(taskInfo)
+            || !packageName.equals(TaskInfoCompat.getPackageName(taskInfo))) {
+          continue;
+        }
+        int taskId = TaskInfoCompat.getTaskId(taskInfo);
+        if (taskId <= 0) {
+          continue;
+        }
+        boolean focused = TaskInfoCompat.isFocused(taskInfo);
+        long lastActiveTime = TaskInfoCompat.getLastActiveTime(taskInfo);
+        if (bestTaskId < 0
+            || (focused && !bestFocused)
+            || (focused == bestFocused && lastActiveTime > bestLastActiveTime)) {
+          bestTaskId = taskId;
+          bestLastActiveTime = lastActiveTime;
+          bestFocused = focused;
+        }
+      }
+      return bestTaskId;
+    } catch (Throwable e) {
+      State.log(
+          "failed to find task for "
+              + packageName
+              + " on display "
+              + displayId
+              + ": "
+              + e.getMessage());
+      return -1;
+    }
+  }
+
+  private static void _onLaunchSucceeded(int targetDisplayId) {
+    if (Pref.getAutoBindInput()) {
+      State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
+    }
+    if (targetDisplayId != Display.DEFAULT_DISPLAY) {
+      State.lastSingleAppDisplay = targetDisplayId;
+      State.refreshUI();
     }
   }
 
