@@ -225,6 +225,23 @@ public class DisplayDetailFragment extends Fragment {
       autoOpenSwitch.setOnCheckedChangeListener(
           (b, checked) -> Pref.setAutoOpenLastApp(display.getName(), checked));
 
+      MaterialSwitch matchPhoneSwitch = view.findViewById(R.id.match_phone_config_switch);
+      matchPhoneSwitch.setChecked(Pref.getMatchPhoneConfig(display.getName()));
+      matchPhoneSwitch.setOnCheckedChangeListener(
+          (b, checked) -> {
+            Pref.setMatchPhoneConfig(display.getName(), checked);
+            if (checked
+                && !ServiceUtils.applyMatchPhoneDisplayConfig(requireContext(), displayId)) {
+              Pref.setMatchPhoneConfig(display.getName(), false);
+              matchPhoneSwitch.setChecked(false);
+              Toast.makeText(
+                      getContext(),
+                      R.string.match_phone_display_config_failed,
+                      Toast.LENGTH_SHORT)
+                  .show();
+            }
+          });
+
       MaterialSwitch floatingSwitch = view.findViewById(R.id.floating_button_switch);
       floatingSwitch.setChecked(Pref.getFloatingButton(display.getName()));
       floatingSwitch.setOnCheckedChangeListener(

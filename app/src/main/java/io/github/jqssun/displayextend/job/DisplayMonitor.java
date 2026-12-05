@@ -66,6 +66,9 @@ public class DisplayMonitor {
     if (context == null) {
       return;
     }
+    if (Pref.getMatchPhoneConfig(context, display.getName())) {
+      ServiceUtils.applyMatchPhoneDisplayConfig(context, display.getDisplayId());
+    }
     handleAutoScreenOff(context);
     handleAutoOpenLastApp(context, display);
   }

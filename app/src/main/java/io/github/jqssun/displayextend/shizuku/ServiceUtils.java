@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.IPackageManager;
 import android.content.pm.PackageManager;
+import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.IDisplayManager;
 import android.hardware.input.IInputManager;
@@ -22,8 +23,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.permission.IPermissionManager;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.IWindowManager;
+import android.view.Surface;
 import android.widget.Toast;
 import dev.rikka.tools.refine.Refine;
 import io.github.jqssun.displayextend.FloatingButtonService;
@@ -151,6 +154,77 @@ public class ServiceUtils {
     }
   }
 
+  public static boolean applyMatchPhoneDisplayConfig(Context context, int targetDisplayId) {
+    if (targetDisplayId == Display.DEFAULT_DISPLAY || !ShizukuUtils.hasPermission()) {
+      return false;
+    }
+    DisplayManager displayManager =
+        (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+    if (displayManager == null) {
+      return false;
+    }
+    Display targetDisplay = displayManager.getDisplay(targetDisplayId);
+    Display sourceDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+    if (targetDisplay == null
+        || sourceDisplay == null
+        || !Pref.getMatchPhoneConfig(context, targetDisplay.getName())) {
+      return false;
+    }
+
+    Point sourceSize = new Point();
+    sourceDisplay.getRealSize(sourceSize);
+    if (sourceDisplay.getRotation() == Surface.ROTATION_90
+        || sourceDisplay.getRotation() == Surface.ROTATION_270) {
+      int width = sourceSize.x;
+      sourceSize.x = sourceSize.y;
+      sourceSize.y = width;
+    }
+    DisplayMetrics sourceMetrics = new DisplayMetrics();
+    sourceDisplay.getRealMetrics(sourceMetrics);
+    if (sourceSize.x <= 0 || sourceSize.y <= 0 || sourceMetrics.densityDpi <= 0) {
+      return false;
+    }
+
+    Point targetSize = new Point();
+    targetDisplay.getRealSize(targetSize);
+    if (targetDisplay.getRotation() == Surface.ROTATION_90
+        || targetDisplay.getRotation() == Surface.ROTATION_270) {
+      int width = targetSize.x;
+      targetSize.x = targetSize.y;
+      targetSize.y = width;
+    }
+    DisplayMetrics targetMetrics = new DisplayMetrics();
+    targetDisplay.getRealMetrics(targetMetrics);
+    if (targetSize.x == sourceSize.x
+        && targetSize.y == sourceSize.y
+        && targetMetrics.densityDpi == sourceMetrics.densityDpi) {
+      return true;
+    }
+
+    try {
+      IWindowManager wm = getWindowManager();
+      if (wm == null) {
+        return false;
+      }
+      wm.setForcedDisplaySize(targetDisplayId, sourceSize.x, sourceSize.y);
+      wm.setForcedDisplayDensityForUser(targetDisplayId, sourceMetrics.densityDpi, 0);
+      State.log(
+          "matched display "
+              + targetDisplayId
+              + " to phone "
+              + sourceSize.x
+              + "x"
+              + sourceSize.y
+              + " @"
+              + sourceMetrics.densityDpi
+              + "dpi");
+      return true;
+    } catch (Throwable e) {
+      State.log("failed to match display " + targetDisplayId + " to phone: " + e.getMessage());
+      return false;
+    }
+  }
+
   public static void launchPackage(Context context, String packageName, int targetDisplayId) {
     DisplayManager displayManager =
         (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
@@ -158,6 +232,7 @@ public class ServiceUtils {
     if (display == null) {
       return;
     }
+    applyMatchPhoneDisplayConfig(context, targetDisplayId);
     _launchPackage(context, packageName, targetDisplayId);
     if (android.os.Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
       _launchPackage(context, packageName, targetDisplayId);
@@ -561,6 +636,7 @@ public class ServiceUtils {
     if (display == null) {
       return;
     }
+    applyMatchPhoneDisplayConfig(context, targetDisplayId);
     _launchActivity(context, activityClass, targetDisplayId);
     if (android.os.Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
       _launchActivity(context, activityClass, targetDisplayId);

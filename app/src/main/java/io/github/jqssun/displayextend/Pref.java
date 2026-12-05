@@ -33,6 +33,7 @@ public class Pref {
   private static final String PREFIX_FLOATING_BUTTON = "FLOATING_BUTTON_";
   private static final String PREFIX_AUTO_MANAGED_VIRTUAL_DISPLAY = "AUTO_MANAGED_VIRTUAL_DISPLAY_";
   private static final String PREFIX_AUTO_OPEN_LAST_APP = "AUTO_OPEN_LAST_APP_";
+  private static final String PREFIX_MATCH_PHONE_CONFIG = "MATCH_PHONE_CONFIG_";
   private static final String PREFIX_LAUNCH_TIME = "launch_time_";
 
   // floating button position keys
@@ -185,6 +186,18 @@ public class Pref {
     _app().edit().putBoolean(PREFIX_AUTO_OPEN_LAST_APP + displayName, v).apply();
   }
 
+  public static boolean getMatchPhoneConfig(String displayName) {
+    return _app().getBoolean(PREFIX_MATCH_PHONE_CONFIG + displayName, false);
+  }
+
+  public static void setMatchPhoneConfig(String displayName, boolean v) {
+    _app().edit().putBoolean(PREFIX_MATCH_PHONE_CONFIG + displayName, v).apply();
+  }
+
+  public static boolean getMatchPhoneConfig(Context context, String displayName) {
+    return _app(context).getBoolean(PREFIX_MATCH_PHONE_CONFIG + displayName, false);
+  }
+
   public static long getLaunchTime(String packageName) {
     return _app().getLong(PREFIX_LAUNCH_TIME + packageName, 0L);
   }
@@ -225,7 +238,11 @@ public class Pref {
   }
 
   private static SharedPreferences _app() {
-    return _ctx().getSharedPreferences(APP_PREF_NAME, Context.MODE_PRIVATE);
+    return _app(_ctx());
+  }
+
+  private static SharedPreferences _app(Context ctx) {
+    return ctx.getSharedPreferences(APP_PREF_NAME, Context.MODE_PRIVATE);
   }
 
   private static SharedPreferences _managedVirtualDisplay() {

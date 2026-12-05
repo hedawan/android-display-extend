@@ -94,6 +94,9 @@
     <string name="reset_all_settings_confirm">这将清除应用偏好设置和显示服务，恢复系统 USB 音频路由和匹配内容帧率设置，并重置已连接外接显示器上的覆盖设置。</string>
     <string name="auto_open_last_app">自动打开上次的应用</string>
     <string name="auto_open_last_app_desc">此显示器连接时启动上次使用的应用</string>
+    <string name="match_phone_display_config">匹配手机分辨率/DPI</string>
+    <string name="match_phone_display_config_desc">投屏前自动匹配手机分辨率和 DPI；关闭后可用“重置显示器配置”恢复。</string>
+    <string name="match_phone_display_config_failed">应用失败，请确认 Shizuku 权限。</string>
     <string name="floating_button_desc">在此显示器上显示可拖动的返回按钮</string>
     <string name="floating_button_force_landscape">强制悬浮返回按钮横屏显示</string>
     <string name="floating_button_force_landscape_desc">保持悬浮按钮为横屏方向</string>
