@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
+import android.view.Display;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -184,9 +185,24 @@ public class AppListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     }
 
     View.OnClickListener castAction = v -> _castApp(v, app);
-    appHolder.btnLaunch.setOnClickListener(castAction);
-    appHolder.itemView.setOnClickListener(castAction);
-    appHolder.btnOpenOnPhone.setOnClickListener(v -> _openOnPhone(v, app));
+    boolean running = runningApps.contains(entry);
+    if (running) {
+      appHolder.btnLaunch.setText(R.string.pull_back);
+      appHolder.btnLaunch.setOnClickListener(v -> _pullBack(v, app));
+      appHolder.itemView.setOnClickListener(v -> _pullBack(v, app));
+      appHolder.btnOpenOnPhone.setVisibility(View.GONE);
+    } else {
+      appHolder.btnLaunch.setText(R.string.cast);
+      appHolder.btnLaunch.setOnClickListener(castAction);
+      appHolder.itemView.setOnClickListener(castAction);
+      appHolder.btnOpenOnPhone.setVisibility(View.VISIBLE);
+      appHolder.btnOpenOnPhone.setOnClickListener(v -> _openOnPhone(v, app));
+    }
+  }
+
+  private void _pullBack(View v, ApplicationInfo app) {
+    ServiceUtils.pullPackageToDefaultDisplay(v.getContext(), app.packageName);
+    _openOnPhone(v, app);
   }
 
   private void _castApp(View v, ApplicationInfo app) {
@@ -211,7 +227,9 @@ public class AppListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     Intent launchIntent = packageManager.getLaunchIntentForPackage(app.packageName);
     if (launchIntent != null) {
       Pref.setLaunchTime(app.packageName, System.currentTimeMillis());
+      launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       ActivityOptions options = ActivityOptions.makeBasic();
+      options.setLaunchDisplayId(Display.DEFAULT_DISPLAY);
       v.getContext().startActivity(launchIntent, options.toBundle());
     }
   }

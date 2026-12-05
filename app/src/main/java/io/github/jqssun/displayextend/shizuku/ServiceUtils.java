@@ -286,6 +286,53 @@ public class ServiceUtils {
     _launchPackage(context, packageName, targetDisplayId);
   }
 
+  /** Move the app's task back to the default display. */
+  public static boolean pullPackageToDefaultDisplay(Context context, String packageName) {
+    if (packageName == null) {
+      return false;
+    }
+    int sourceDisplayId = State.appCastVirtualDisplayId;
+    int taskId = -1;
+    if (sourceDisplayId > 0) {
+      taskId = _findRootTaskId(packageName, sourceDisplayId);
+    }
+    if (taskId < 0 && State.lastSingleAppDisplay > 0) {
+      sourceDisplayId = State.lastSingleAppDisplay;
+      taskId = _findRootTaskId(packageName, sourceDisplayId);
+    }
+    if (taskId < 0 || sourceDisplayId <= 0) {
+      return false;
+    }
+
+    TaskDisplayKeeper.stop();
+    try {
+      getActivityTaskManager().moveRootTaskToDisplay(taskId, Display.DEFAULT_DISPLAY);
+      State.log(
+          "pulled task "
+              + taskId
+              + " ("
+              + packageName
+              + ") to default display from "
+              + sourceDisplayId);
+      if (sourceDisplayId == State.appCastVirtualDisplayId) {
+        AppDisplayHostService.stop(context);
+      }
+      State.lastSingleAppDisplay = 0;
+      State.lastSingleAppPackage = null;
+      State.refreshUI();
+      return true;
+    } catch (Throwable e) {
+      State.log(
+          "failed to pull task "
+              + taskId
+              + " ("
+              + packageName
+              + ") to default display: "
+              + e.getMessage());
+      return false;
+    }
+  }
+
   private static boolean _tryHostOnVirtualDisplay(
       Context context, String packageName, int targetDisplayId) {
     if (!_shouldHostOnVirtualDisplay(targetDisplayId)) {

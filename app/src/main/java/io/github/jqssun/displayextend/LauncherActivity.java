@@ -202,7 +202,13 @@ public class LauncherActivity extends AppCompatActivity {
 
   private List<AppListAdapter.AppEntry> _getRunningApps() {
     Map<String, State.RunningTaskEntry> tasksByPackage = new LinkedHashMap<>();
-    for (State.RunningTaskEntry task : State.getRunningTasksOnDisplay(this, targetDisplayId)) {
+    List<State.RunningTaskEntry> tasks = new ArrayList<>();
+    tasks.addAll(State.getRunningTasksOnDisplay(this, targetDisplayId));
+    if (targetDisplayId == State.appCastHostDisplayId
+        && State.appCastVirtualDisplayId > 0) {
+      tasks.addAll(State.getRunningTasksOnDisplay(this, State.appCastVirtualDisplayId));
+    }
+    for (State.RunningTaskEntry task : tasks) {
       if (!tasksByPackage.containsKey(task.packageName)) {
         tasksByPackage.put(task.packageName, task);
       }

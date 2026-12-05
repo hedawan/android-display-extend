@@ -205,6 +205,7 @@
 
     <!-- App list / Launcher -->
     <string name="cast">Cast</string>
+    <string name="pull_back">Pull back</string>
     <string name="open_on_phone">Open on Phone</string>
     <string name="search_apps_hint">Search apps</string>
     <string name="show_all_apps">Show system apps</string>
