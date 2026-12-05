@@ -5,6 +5,7 @@ import android.app.ActivityTaskManager;
 import android.app.WindowConfiguration;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.res.Configuration;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
@@ -51,8 +52,20 @@ public final class TaskInfoCompat {
     return _readInt(taskInfo, "topActivityType", WindowConfiguration.ACTIVITY_TYPE_UNDEFINED);
   }
 
+  public static ComponentName getTopActivity(ActivityTaskManager.RootTaskInfo taskInfo) {
+    return (ComponentName) _readField(taskInfo, "topActivity");
+  }
+
+  public static int getConfigurationOrientation(ActivityTaskManager.RootTaskInfo taskInfo) {
+    Object configuration = _readField(taskInfo, "configuration");
+    if (configuration instanceof Configuration) {
+      return ((Configuration) configuration).orientation;
+    }
+    return Configuration.ORIENTATION_UNDEFINED;
+  }
+
   public static String getPackageName(ActivityTaskManager.RootTaskInfo taskInfo) {
-    ComponentName topActivity = (ComponentName) _readField(taskInfo, "topActivity");
+    ComponentName topActivity = getTopActivity(taskInfo);
     ComponentName baseActivity = (ComponentName) _readField(taskInfo, "baseActivity");
     Intent baseIntent = (Intent) _readField(taskInfo, "baseIntent");
 

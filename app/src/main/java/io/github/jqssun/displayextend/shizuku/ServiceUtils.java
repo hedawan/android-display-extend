@@ -340,16 +340,6 @@ public class ServiceUtils {
     }
     State.lastSingleAppPackage = packageName;
     TaskDisplayKeeper.stop();
-    int existingVirtualDisplayId = AppDisplayHostService.getActiveVirtualDisplayId(targetDisplayId);
-    if (existingVirtualDisplayId > 0) {
-      State.log(
-          "reusing cast virtual display "
-              + existingVirtualDisplayId
-              + " for "
-              + packageName);
-      launchPackageOnDisplay(context, packageName, existingVirtualDisplayId);
-      return true;
-    }
     if (AppDisplayHostService.start(context, targetDisplayId, packageName)) {
       State.log(
           "starting cast virtual display for "
@@ -387,6 +377,90 @@ public class ServiceUtils {
       State.log("focused display " + displayId);
     } catch (Throwable e) {
       State.log("failed to focus display " + displayId + ": " + e.getMessage());
+    }
+  }
+
+  public static void setDisplaySize(
+      int displayId, int width, int height, int densityDpi) {
+    IWindowManager windowManager = getWindowManager();
+    if (windowManager == null) {
+      return;
+    }
+    try {
+      windowManager.setForcedDisplaySize(displayId, width, height);
+    } catch (Throwable e) {
+      State.log("failed to set forced display size: " + e.getMessage());
+    }
+    try {
+      windowManager.setForcedDisplayDensityForUser(displayId, densityDpi, 0);
+    } catch (Throwable e) {
+      State.log("failed to set forced display density: " + e.getMessage());
+    }
+    State.log(
+        "forced display "
+            + displayId
+            + " size "
+            + width
+            + "x"
+            + height
+            + " @"
+            + densityDpi
+            + "dpi");
+  }
+
+  public static void setDisplayRotation(int displayId, int rotation) {
+    IWindowManager windowManager = getWindowManager();
+    if (windowManager == null) {
+      return;
+    }
+    try {
+      windowManager.setIgnoreOrientationRequest(displayId, true);
+    } catch (Throwable e) {
+      State.log("failed to setIgnoreOrientationRequest: " + e.getMessage());
+    }
+    try {
+      windowManager.setFixedToUserRotation(displayId, 2);
+    } catch (Throwable e) {
+      State.log("failed to setFixedToUserRotation: " + e.getMessage());
+    }
+    try {
+      windowManager.freezeDisplayRotation(displayId, rotation, "DisplayExtendCast");
+    } catch (Error e) {
+      try {
+        windowManager.freezeDisplayRotation(displayId, rotation);
+      } catch (Throwable e2) {
+        State.log("failed to freeze display rotation: " + e2.getMessage());
+      }
+    } catch (Throwable e) {
+      State.log("failed to freeze display rotation: " + e.getMessage());
+    }
+  }
+
+  public static void clearDisplayRotation(int displayId) {
+    IWindowManager windowManager = getWindowManager();
+    if (windowManager == null) {
+      return;
+    }
+    try {
+      windowManager.setIgnoreOrientationRequest(displayId, false);
+    } catch (Throwable e) {
+      State.log("failed to reset ignore orientation: " + e.getMessage());
+    }
+    try {
+      windowManager.setFixedToUserRotation(displayId, 0);
+    } catch (Throwable e) {
+      State.log("failed to reset fixed rotation: " + e.getMessage());
+    }
+    try {
+      windowManager.thawDisplayRotation(displayId, "DisplayExtendCast");
+    } catch (Error e) {
+      try {
+        windowManager.thawDisplayRotation(displayId);
+      } catch (Throwable e2) {
+        State.log("failed to thaw display rotation: " + e2.getMessage());
+      }
+    } catch (Throwable e) {
+      State.log("failed to thaw display rotation: " + e.getMessage());
     }
   }
 
