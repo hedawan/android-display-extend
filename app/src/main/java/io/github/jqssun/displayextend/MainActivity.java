@@ -59,6 +59,7 @@ public class MainActivity extends AppCompatActivity {
   private String crossAppMirrorScreen;
   private int crossAppLandingDestinationId = -1;
   private int crossAppLandingDisplayId = -1;
+  private boolean accessibilityRestoreAttempted;
 
   private final ActivityResultLauncher<Intent> mediaProjectionLauncher =
       registerForActivityResult(
@@ -116,9 +117,22 @@ public class MainActivity extends AppCompatActivity {
           "Shizuku permission result: "
               + (grantResult == PackageManager.PERMISSION_GRANTED ? "granted" : "denied"));
       State.resumeJob();
+      if (grantResult == PackageManager.PERMISSION_GRANTED) {
+        _restoreAccessibilityIfNeeded();
+      }
     } else {
       State.log("unknown Shizuku request code: " + requestCode);
     }
+  }
+
+  private void _restoreAccessibilityIfNeeded() {
+    if (accessibilityRestoreAttempted
+        || !Pref.getAccessibilityConsent(this)
+        || !ShizukuUtils.hasPermission()) {
+      return;
+    }
+    accessibilityRestoreAttempted = true;
+    TouchpadAccessibilityService.ensureServiceAvailable(this, false);
   }
 
   private final Shizuku.OnRequestPermissionResultListener requestPermissionResultListener =
@@ -236,6 +250,7 @@ public class MainActivity extends AppCompatActivity {
     State.currentActivity = new WeakReference<>(this);
     State.reconcileLastSingleAppDisplay(this);
     State.resumeJob();
+    _restoreAccessibilityIfNeeded();
   }
 
   @Override

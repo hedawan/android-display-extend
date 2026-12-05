@@ -154,9 +154,7 @@ public class OverviewFragment extends Fragment {
   private void _updatePermissionsCard() {
     if (permissionsStatusTitle == null || getContext() == null) return;
     boolean granted =
-        ShizukuUtils.hasShizukuStarted()
-            && ShizukuUtils.hasPermission()
-            && TouchpadAccessibilityService.isAccessibilityServiceEnabled(requireContext());
+        ShizukuUtils.hasShizukuStarted() && ShizukuUtils.hasPermission();
     permissionsStatusTitle.setText(
         granted ? R.string.permissions_granted : R.string.permissions_not_granted);
     permissionsStatusDetail.setText(

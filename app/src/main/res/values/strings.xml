@@ -114,7 +114,7 @@
 
     <!-- Permissions status card -->
     <string name="permissions_granted">Ready</string>
-    <string name="permissions_granted_detail">All permissions granted</string>
+    <string name="permissions_granted_detail">Required permissions granted</string>
     <string name="permissions_not_granted">Missing permissions</string>
     <string name="permissions_not_granted_detail">Certain features will not work</string>
 

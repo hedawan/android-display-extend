@@ -36,6 +36,11 @@ public class TouchpadAccessibilityService extends AccessibilityService {
   private WindowManager.LayoutParams touchOverlayParams;
 
   public static boolean isAccessibilityServiceEnabled(Context context) {
+    if (Settings.Secure.getInt(
+            context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        != 1) {
+      return false;
+    }
     String enabledServices =
         Settings.Secure.getString(
             context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
@@ -58,31 +63,52 @@ public class TouchpadAccessibilityService extends AccessibilityService {
     if (TouchpadAccessibilityService.getInstance() != null) {
       return;
     }
+    if (isAccessibilityServiceEnabled(context)) {
+      _startLocalService(context);
+      return;
+    }
     if (!Pref.getAccessibilityConsent(context)) {
       return;
     }
-    if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
-      String existingServices =
-          Settings.Secure.getString(
-              context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-
-      String newService = "io.github.jqssun.displayextend/.TouchpadAccessibilityService";
-      String finalServices;
-
-      if (existingServices != null && !existingServices.isEmpty()) {
-        finalServices = existingServices + ":" + newService;
-      } else {
-        finalServices = newService;
-      }
-
-      Settings.Secure.putString(
-          context.getContentResolver(),
-          Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-          finalServices);
-      Settings.Secure.putString(
-          context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, "1");
-      _startLocalService(context);
+    if (!PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
+      State.log("failed to grant WRITE_SECURE_SETTINGS for accessibility");
+      return;
     }
+    String existingServices =
+        Settings.Secure.getString(
+            context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+
+    String newService = "io.github.jqssun.displayextend/.TouchpadAccessibilityService";
+    String finalServices;
+
+    if (existingServices != null && !existingServices.isEmpty()) {
+      if (existingServices.contains(newService)
+          || existingServices.contains(
+              "io.github.jqssun.displayextend/io.github.jqssun.displayextend.TouchpadAccessibilityService")) {
+        finalServices = existingServices;
+      } else {
+        finalServices = existingServices + ":" + newService;
+      }
+    } else {
+      finalServices = newService;
+    }
+
+    boolean servicesWritten =
+        Settings.Secure.putString(
+            context.getContentResolver(),
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            finalServices);
+    boolean enabledWritten =
+        Settings.Secure.putString(
+            context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+    if (!servicesWritten || !enabledWritten) {
+      State.log(
+          "failed to enable accessibility service, services="
+              + servicesWritten
+              + ", enabled="
+              + enabledWritten);
+    }
+    _startLocalService(context);
   }
 
   public static boolean ensureServiceAvailable(Context context, boolean openSettingsFallback) {

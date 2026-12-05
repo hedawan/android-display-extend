@@ -114,7 +114,7 @@
 
     <!-- Permissions status card -->
     <string name="permissions_granted">就绪</string>
-    <string name="permissions_granted_detail">已授予所有权限</string>
+    <string name="permissions_granted_detail">必要权限已授予</string>
     <string name="permissions_not_granted">缺少权限</string>
     <string name="permissions_not_granted_detail">部分功能将无法使用</string>
 
