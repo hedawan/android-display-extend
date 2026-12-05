@@ -13,7 +13,10 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.SurfaceTexture;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.os.Build;
@@ -23,11 +26,15 @@ import android.os.Looper;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import io.github.jqssun.displayextend.job.CreateVirtualDisplay;
 import io.github.jqssun.displayextend.job.VirtualDisplayArgs;
 import io.github.jqssun.displayextend.shizuku.ServiceUtils;
@@ -48,19 +55,25 @@ import java.util.Map;
 public class AppDisplayHostService extends Service {
   private static final String EXTRA_HOST_DISPLAY_ID = "host_display_id";
   private static final String EXTRA_PACKAGE_NAME = "package_name";
+  private static final String EXTRA_SYSTEM_ROTATION = "system_rotation";
   private static final int NOTIFICATION_ID = 2;
   private static final String CHANNEL_ID = "AppDisplayHostServiceChannel";
   private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
   private static final long ORIENTATION_REQUEST_SETTLE_MS = 1500;
 
-  private static AppDisplayHostService instance;
-
   private int hostDisplayId = -1;
   private String packageName;
+  private boolean systemRotation;
   private WindowManager windowManager;
   private SurfaceView surfaceView;
+  private FrameLayout overlayView;
+  private TextureView textureView;
+  private Surface displaySurface;
   private VirtualDisplay virtualDisplay;
   private int virtualDisplayId = -1;
+  private int rotatingDisplayWidth;
+  private int rotatingDisplayHeight;
+  private int rotatingDisplayDpi;
   private DisplayManager displayManager;
   private DisplayManager.DisplayListener displayListener;
   private TaskStackListener taskStackListener;
@@ -105,6 +118,11 @@ public class AppDisplayHostService extends Service {
       };
 
   public static boolean start(Context context, int hostDisplayId, String packageName) {
+    return start(context, hostDisplayId, packageName, false);
+  }
+
+  public static boolean start(
+      Context context, int hostDisplayId, String packageName, boolean systemRotation) {
     if (hostDisplayId <= 0 || packageName == null) {
       return false;
     }
@@ -116,6 +134,7 @@ public class AppDisplayHostService extends Service {
     Intent intent = new Intent(context, AppDisplayHostService.class);
     intent.putExtra(EXTRA_HOST_DISPLAY_ID, hostDisplayId);
     intent.putExtra(EXTRA_PACKAGE_NAME, packageName);
+    intent.putExtra(EXTRA_SYSTEM_ROTATION, systemRotation);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       context.startForegroundService(intent);
     } else {
@@ -131,7 +150,6 @@ public class AppDisplayHostService extends Service {
   @Override
   public void onCreate() {
     super.onCreate();
-    instance = this;
     _createNotificationChannel();
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       startForeground(
@@ -150,6 +168,7 @@ public class AppDisplayHostService extends Service {
     }
     int newHostDisplayId = intent.getIntExtra(EXTRA_HOST_DISPLAY_ID, -1);
     String newPackageName = intent.getStringExtra(EXTRA_PACKAGE_NAME);
+    boolean newSystemRotation = intent.getBooleanExtra(EXTRA_SYSTEM_ROTATION, false);
     if (newHostDisplayId <= 0 || newPackageName == null) {
       stopSelf();
       return START_NOT_STICKY;
@@ -157,16 +176,22 @@ public class AppDisplayHostService extends Service {
 
     if (newHostDisplayId == hostDisplayId
         && newPackageName.equals(packageName)
+        && newSystemRotation == systemRotation
         && virtualDisplayId > 0) {
       ServiceUtils.focusDisplay(virtualDisplayId);
       ServiceUtils.launchPackageOnDisplay(this, newPackageName, virtualDisplayId);
-      MAIN_HANDLER.post(this::_syncOrientationFromTopActivity);
+      if (systemRotation) {
+        MAIN_HANDLER.post(this::_applyTextureTransform);
+      } else {
+        MAIN_HANDLER.post(this::_syncOrientationFromTopActivity);
+      }
       return START_NOT_STICKY;
     }
 
     _release();
     hostDisplayId = newHostDisplayId;
     packageName = newPackageName;
+    systemRotation = newSystemRotation;
     _createHostSurface();
     return START_NOT_STICKY;
   }
@@ -179,7 +204,17 @@ public class AppDisplayHostService extends Service {
       stopSelf();
       return;
     }
+    // Mark the host before changing anything so applyMatchPhoneDisplayConfig() does not fight
+    // the cast display configuration from a display-change callback.
+    State.appCastHostDisplayId = hostDisplayId;
+    if (systemRotation) {
+      _createRotatingHostSurface(display);
+    } else {
+      _createForcedSizeHostSurface(display);
+    }
+  }
 
+  private void _createForcedSizeHostSurface(Display display) {
     Context displayContext = createDisplayContext(display);
     windowManager = (WindowManager) displayContext.getSystemService(WINDOW_SERVICE);
     surfaceView = new SurfaceView(displayContext);
@@ -189,12 +224,12 @@ public class AppDisplayHostService extends Service {
             new SurfaceHolder.Callback() {
               @Override
               public void surfaceCreated(SurfaceHolder holder) {
-                _createVirtualDisplay(display, holder);
+                _createForcedSizeVirtualDisplay(display, holder);
               }
 
               @Override
               public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-                _createVirtualDisplay(display, holder);
+                _createForcedSizeVirtualDisplay(display, holder);
               }
 
               @Override
@@ -226,7 +261,209 @@ public class AppDisplayHostService extends Service {
     }
   }
 
-  private void _createVirtualDisplay(Display display, SurfaceHolder holder) {
+  private void _createRotatingHostSurface(Display display) {
+    ServiceUtils.resetDisplaySize(hostDisplayId);
+    _resolveRotatingDisplaySize();
+
+    Context displayContext = createDisplayContext(display);
+    windowManager = (WindowManager) displayContext.getSystemService(WINDOW_SERVICE);
+    overlayView = new FrameLayout(displayContext);
+    overlayView.setBackgroundColor(Color.BLACK);
+    textureView = new TextureView(displayContext);
+    textureView.setOpaque(true);
+    textureView.setSurfaceTextureListener(
+        new TextureView.SurfaceTextureListener() {
+          @Override
+          public void onSurfaceTextureAvailable(
+              SurfaceTexture surfaceTexture, int width, int height) {
+            _onSurfaceTextureAvailable(surfaceTexture);
+          }
+
+          @Override
+          public void onSurfaceTextureSizeChanged(
+              SurfaceTexture surfaceTexture, int width, int height) {
+            _applyTextureTransform();
+          }
+
+          @Override
+          public boolean onSurfaceTextureDestroyed(SurfaceTexture surfaceTexture) {
+            return true;
+          }
+
+          @Override
+          public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {}
+        });
+    FrameLayout.LayoutParams textureParams =
+        new FrameLayout.LayoutParams(rotatingDisplayWidth, rotatingDisplayHeight);
+    textureParams.gravity = Gravity.CENTER;
+    overlayView.addView(textureView, textureParams);
+
+    WindowManager.LayoutParams params =
+        new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                | WindowManager.LayoutParams.FLAG_FULLSCREEN,
+            PixelFormat.OPAQUE);
+    params.gravity = Gravity.TOP | Gravity.START;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      params.layoutInDisplayCutoutMode =
+          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+    }
+
+    try {
+      windowManager.addView(overlayView, params);
+      overlayView.post(this::_applyTextureTransform);
+    } catch (Throwable e) {
+      State.log("failed to add cast display overlay: " + e.getMessage());
+      stopSelf();
+    }
+  }
+
+  private void _resolveRotatingDisplaySize() {
+    Display phoneDisplay =
+        displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+    if (phoneDisplay == null) {
+      rotatingDisplayWidth = 1080;
+      rotatingDisplayHeight = 1920;
+      rotatingDisplayDpi = 480;
+      return;
+    }
+    Point phoneSize = new Point();
+    phoneDisplay.getRealSize(phoneSize);
+    DisplayMetrics phoneMetrics = new DisplayMetrics();
+    phoneDisplay.getRealMetrics(phoneMetrics);
+    rotatingDisplayWidth = Math.min(phoneSize.x, phoneSize.y);
+    rotatingDisplayHeight = Math.max(phoneSize.x, phoneSize.y);
+    rotatingDisplayDpi = phoneMetrics.densityDpi;
+  }
+
+  private void _onSurfaceTextureAvailable(SurfaceTexture surfaceTexture) {
+    if (virtualDisplay == null) {
+      _createRotatingVirtualDisplay(surfaceTexture);
+    } else {
+      Surface oldSurface = displaySurface;
+      displaySurface = new Surface(surfaceTexture);
+      virtualDisplay.setSurface(displaySurface);
+      if (oldSurface != null) {
+        oldSurface.release();
+      }
+      _applyTextureTransform();
+    }
+  }
+
+  private void _createRotatingVirtualDisplay(SurfaceTexture surfaceTexture) {
+    Display phoneDisplay =
+        displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+    if (phoneDisplay == null || rotatingDisplayWidth <= 0 || rotatingDisplayHeight <= 0) {
+      State.log("default display is not available");
+      stopSelf();
+      return;
+    }
+
+    surfaceTexture.setDefaultBufferSize(rotatingDisplayWidth, rotatingDisplayHeight);
+    displaySurface = new Surface(surfaceTexture);
+    VirtualDisplayArgs args =
+        new VirtualDisplayArgs(
+            "DisplayExtend Cast",
+            rotatingDisplayWidth,
+            rotatingDisplayHeight,
+            (int) phoneDisplay.getRefreshRate(),
+            rotatingDisplayDpi,
+            true);
+    try {
+      virtualDisplay = CreateVirtualDisplay.createVirtualDisplay(args, displaySurface);
+      virtualDisplayId = virtualDisplay.getDisplay().getDisplayId();
+      State.appCastVirtualDisplay = virtualDisplay;
+      State.appCastHostDisplayId = hostDisplayId;
+      State.appCastVirtualDisplayId = virtualDisplayId;
+      State.log(
+          "cast virtual display "
+              + virtualDisplayId
+              + " ("
+              + rotatingDisplayWidth
+              + "x"
+              + rotatingDisplayHeight
+              + " @"
+              + rotatingDisplayDpi
+              + "dpi, rotatesWithContent) on physical display "
+              + hostDisplayId);
+      _registerDisplayListener();
+      MAIN_HANDLER.post(this::_applyTextureTransform);
+      ServiceUtils.launchPackageOnDisplay(this, packageName, virtualDisplayId);
+      if (Pref.getFloatingButton(_hostDisplayName())) {
+        if (FloatingButtonService.startFloating(this, virtualDisplayId, true)) {
+          FloatingButtonService.startFloating(this, virtualDisplayId, false);
+        } else {
+          Pref.setFloatingButton(_hostDisplayName(), false);
+        }
+      }
+    } catch (Throwable e) {
+      State.log("failed to create cast virtual display: " + e.getMessage());
+      stopSelf();
+    }
+  }
+
+  private void _applyTextureTransform() {
+    if (!systemRotation
+        || textureView == null
+        || overlayView == null
+        || virtualDisplay == null
+        || displayManager == null
+        || rotatingDisplayWidth <= 0
+        || rotatingDisplayHeight <= 0) {
+      return;
+    }
+    Display display = displayManager.getDisplay(virtualDisplayId);
+    if (display == null) {
+      return;
+    }
+    int containerWidth = overlayView.getWidth();
+    int containerHeight = overlayView.getHeight();
+    if (containerWidth <= 0 || containerHeight <= 0) {
+      return;
+    }
+
+    int rotation = display.getRotation();
+    boolean quarterTurn = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
+    int orientedWidth = quarterTurn ? rotatingDisplayHeight : rotatingDisplayWidth;
+    int orientedHeight = quarterTurn ? rotatingDisplayWidth : rotatingDisplayHeight;
+    float scale =
+        Math.min((float) containerWidth / orientedWidth, (float) containerHeight / orientedHeight);
+
+    textureView.setPivotX(rotatingDisplayWidth / 2f);
+    textureView.setPivotY(rotatingDisplayHeight / 2f);
+    textureView.setScaleX(scale);
+    textureView.setScaleY(scale);
+    textureView.setRotation(-rotation * 90f);
+
+    State.log(
+        "cast display rotation "
+            + (rotation * 90)
+            + "°, buffer "
+            + rotatingDisplayWidth
+            + "x"
+            + rotatingDisplayHeight
+            + ", container "
+            + containerWidth
+            + "x"
+            + containerHeight
+            + ", scale "
+            + scale);
+  }
+
+  private String _hostDisplayName() {
+    Display host = displayManager == null ? null : displayManager.getDisplay(hostDisplayId);
+    return host == null ? "cast" : host.getName();
+  }
+
+  private void _createForcedSizeVirtualDisplay(Display display, SurfaceHolder holder) {
+    if (systemRotation) {
+      return;
+    }
     if (virtualDisplay != null) {
       virtualDisplay.setSurface(holder.getSurface());
       _updateSurfaceSize();
@@ -276,11 +513,11 @@ public class AppDisplayHostService extends Service {
       MAIN_HANDLER.postDelayed(this::_syncOrientationFromTopActivity, 800);
       MAIN_HANDLER.postDelayed(this::_syncOrientationFromTopActivity, 2000);
       _startOrientationPolling();
-      if (Pref.getFloatingButton(display.getName())) {
+      if (Pref.getFloatingButton(_hostDisplayName())) {
         if (FloatingButtonService.startFloating(this, virtualDisplayId, true)) {
           FloatingButtonService.startFloating(this, virtualDisplayId, false);
         } else {
-          Pref.setFloatingButton(display.getName(), false);
+          Pref.setFloatingButton(_hostDisplayName(), false);
         }
       }
     } catch (Throwable e) {
@@ -308,15 +545,19 @@ public class AppDisplayHostService extends Service {
           @Override
           public void onDisplayChanged(int displayId) {
             if (displayId == virtualDisplayId) {
-              _updateSurfaceSize();
+              if (systemRotation) {
+                _applyTextureTransform();
+              } else {
+                _updateSurfaceSize();
+              }
             }
           }
         };
-    displayManager.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+    displayManager.registerDisplayListener(displayListener, MAIN_HANDLER);
   }
 
   private void _registerTaskStackListener() {
-    if (taskStackListenerRegistered || taskStackListener != null) {
+    if (systemRotation || taskStackListenerRegistered || taskStackListener != null) {
       return;
     }
     taskStackListener =
@@ -466,7 +707,7 @@ public class AppDisplayHostService extends Service {
   }
 
   private void _syncOrientationFromTopActivity() {
-    if (virtualDisplayId <= 0 || packageName == null) {
+    if (systemRotation || virtualDisplayId <= 0 || packageName == null) {
       return;
     }
     try {
@@ -563,7 +804,9 @@ public class AppDisplayHostService extends Service {
   }
 
   private void _applyCastOrientation(boolean landscape) {
-    if (virtualDisplay == null || (lastCastLandscape != null && lastCastLandscape == landscape)) {
+    if (systemRotation
+        || virtualDisplay == null
+        || (lastCastLandscape != null && lastCastLandscape == landscape)) {
       return;
     }
     lastCastLandscape = landscape;
@@ -599,7 +842,7 @@ public class AppDisplayHostService extends Service {
   }
 
   private void _updateSurfaceSize() {
-    if (virtualDisplay == null || displayManager == null) {
+    if (systemRotation || virtualDisplay == null || displayManager == null) {
       return;
     }
     Display display = displayManager.getDisplay(virtualDisplayId);
@@ -622,6 +865,7 @@ public class AppDisplayHostService extends Service {
   private void _release() {
     int oldVirtualDisplayId = virtualDisplayId;
     int oldHostDisplayId = hostDisplayId;
+    boolean wasSystemRotation = systemRotation;
     _stopOrientationPolling();
     _unregisterTaskStackListener();
     if (displayManager != null && displayListener != null) {
@@ -640,6 +884,14 @@ public class AppDisplayHostService extends Service {
       }
       virtualDisplay = null;
     }
+    if (displaySurface != null) {
+      try {
+        displaySurface.release();
+      } catch (Throwable e) {
+        State.log("failed to release cast display surface: " + e.getMessage());
+      }
+      displaySurface = null;
+    }
     virtualDisplayId = -1;
     lastSurfaceWidth = -1;
     lastSurfaceHeight = -1;
@@ -651,9 +903,11 @@ public class AppDisplayHostService extends Service {
     baseDisplayWidth = 0;
     baseDisplayHeight = 0;
     virtualDisplayDpi = 0;
-    if (State.appCastVirtualDisplayId == oldVirtualDisplayId) {
+    rotatingDisplayWidth = 0;
+    rotatingDisplayHeight = 0;
+    rotatingDisplayDpi = 0;
+    if (oldVirtualDisplayId > 0 && State.appCastVirtualDisplayId == oldVirtualDisplayId) {
       State.appCastVirtualDisplay = null;
-      State.appCastHostDisplayId = -1;
       State.appCastVirtualDisplayId = -1;
     }
     if (State.lastSingleAppDisplay == oldVirtualDisplayId) {
@@ -666,19 +920,35 @@ public class AppDisplayHostService extends Service {
         State.log("failed to remove cast display overlay: " + e.getMessage());
       }
     }
+    if (overlayView != null && windowManager != null) {
+      try {
+        windowManager.removeView(overlayView);
+      } catch (Throwable e) {
+        State.log("failed to remove cast display overlay: " + e.getMessage());
+      }
+    }
     surfaceView = null;
+    overlayView = null;
+    textureView = null;
     windowManager = null;
     if (oldHostDisplayId > 0) {
-      ServiceUtils.clearDisplayRotation(oldHostDisplayId);
+      if (wasSystemRotation) {
+        ServiceUtils.resetDisplaySize(oldHostDisplayId);
+      } else {
+        ServiceUtils.clearDisplayRotation(oldHostDisplayId);
+      }
+    }
+    if (State.appCastHostDisplayId == oldHostDisplayId) {
+      State.appCastHostDisplayId = -1;
     }
     hostDisplayId = -1;
     packageName = null;
+    systemRotation = false;
   }
 
   @Override
   public void onDestroy() {
     super.onDestroy();
-    instance = null;
     _release();
     State.log("cast display host stopped");
   }

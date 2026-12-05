@@ -97,6 +97,8 @@
     <string name="match_phone_display_config">Match phone resolution and DPI</string>
     <string name="match_phone_display_config_desc">Apply the phone resolution and DPI before casting. Use Reset Display Configuration to undo.</string>
     <string name="match_phone_display_config_failed">Failed to apply. Check Shizuku permission.</string>
+    <string name="system_rotation_mode">Cast apps follow system rotation</string>
+    <string name="system_rotation_mode_desc">Rotate the virtual display natively and scale the picture to fit. Disable to stretch the external display and fill the screen.</string>
     <string name="floating_button_desc">Show a draggable back button on this display</string>
     <string name="floating_button_force_landscape">Force landscape for floating back button</string>
     <string name="floating_button_force_landscape_desc">Keep floating button in landscape orientation</string>

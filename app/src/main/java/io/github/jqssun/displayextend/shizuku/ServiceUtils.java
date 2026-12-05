@@ -162,6 +162,10 @@ public class ServiceUtils {
     if (targetDisplayId == Display.DEFAULT_DISPLAY || !ShizukuUtils.hasPermission()) {
       return false;
     }
+    if (State.appCastHostDisplayId == targetDisplayId) {
+      State.log("skipping phone config for active cast host " + targetDisplayId);
+      return true;
+    }
     DisplayManager displayManager =
         (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
     if (displayManager == null) {
@@ -241,8 +245,13 @@ public class ServiceUtils {
       launchPackageOnDisplay(context, packageName, targetDisplayId);
       return;
     }
-    applyMatchPhoneDisplayConfig(context, targetDisplayId);
-    if (_tryHostOnVirtualDisplay(context, packageName, targetDisplayId)) {
+    boolean hostOnVirtualDisplay = _shouldHostOnVirtualDisplay(targetDisplayId);
+    boolean systemRotation =
+        hostOnVirtualDisplay && Pref.getSystemRotation(context, display.getName());
+    if (!systemRotation) {
+      applyMatchPhoneDisplayConfig(context, targetDisplayId);
+    }
+    if (_tryHostOnVirtualDisplay(context, packageName, targetDisplayId, systemRotation)) {
       return;
     }
     if (targetDisplayId != Display.DEFAULT_DISPLAY) {
@@ -334,18 +343,19 @@ public class ServiceUtils {
   }
 
   private static boolean _tryHostOnVirtualDisplay(
-      Context context, String packageName, int targetDisplayId) {
+      Context context, String packageName, int targetDisplayId, boolean systemRotation) {
     if (!_shouldHostOnVirtualDisplay(targetDisplayId)) {
       return false;
     }
     State.lastSingleAppPackage = packageName;
     TaskDisplayKeeper.stop();
-    if (AppDisplayHostService.start(context, targetDisplayId, packageName)) {
+    if (AppDisplayHostService.start(context, targetDisplayId, packageName, systemRotation)) {
       State.log(
           "starting cast virtual display for "
               + packageName
               + " on physical display "
-              + targetDisplayId);
+              + targetDisplayId
+              + (systemRotation ? " (system rotation)" : " (forced size)"));
       return true;
     }
     return false;
@@ -462,6 +472,36 @@ public class ServiceUtils {
     } catch (Throwable e) {
       State.log("failed to thaw display rotation: " + e.getMessage());
     }
+  }
+
+  /** Restore a physical display to its hardware resolution for the system-rotation cast mode. */
+  public static void resetDisplaySize(int displayId) {
+    IWindowManager windowManager = getWindowManager();
+    if (windowManager == null) {
+      return;
+    }
+    int baseWidth = 0;
+    int baseHeight = 0;
+    try {
+      Point baseSize = new Point();
+      windowManager.getInitialDisplaySize(displayId, baseSize);
+      baseWidth = baseSize.x;
+      baseHeight = baseSize.y;
+      if (baseWidth > 0 && baseHeight > 0) {
+        windowManager.setForcedDisplaySize(displayId, baseWidth, baseHeight);
+      } else {
+        windowManager.clearForcedDisplaySize(displayId);
+      }
+    } catch (Throwable e) {
+      State.log("failed to reset forced display size: " + e.getMessage());
+    }
+    try {
+      windowManager.clearForcedDisplayDensityForUser(displayId, 0);
+    } catch (Throwable e) {
+      State.log("failed to clear forced display density: " + e.getMessage());
+    }
+    State.log(
+        "reset display " + displayId + " to base mode " + baseWidth + "x" + baseHeight);
   }
 
   private static void _launchPackage(Context context, String packageName, int targetDisplayId) {

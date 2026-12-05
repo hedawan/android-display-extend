@@ -34,6 +34,7 @@ public class Pref {
   private static final String PREFIX_AUTO_MANAGED_VIRTUAL_DISPLAY = "AUTO_MANAGED_VIRTUAL_DISPLAY_";
   private static final String PREFIX_AUTO_OPEN_LAST_APP = "AUTO_OPEN_LAST_APP_";
   private static final String PREFIX_MATCH_PHONE_CONFIG = "MATCH_PHONE_CONFIG_";
+  private static final String PREFIX_SYSTEM_ROTATION = "SYSTEM_ROTATION_";
   private static final String PREFIX_LAUNCH_TIME = "launch_time_";
 
   // floating button position keys
@@ -196,6 +197,18 @@ public class Pref {
 
   public static boolean getMatchPhoneConfig(Context context, String displayName) {
     return _app(context).getBoolean(PREFIX_MATCH_PHONE_CONFIG + displayName, false);
+  }
+
+  public static boolean getSystemRotation(String displayName) {
+    return _app().getBoolean(PREFIX_SYSTEM_ROTATION + displayName, true);
+  }
+
+  public static boolean getSystemRotation(Context context, String displayName) {
+    return _app(context).getBoolean(PREFIX_SYSTEM_ROTATION + displayName, true);
+  }
+
+  public static void setSystemRotation(String displayName, boolean v) {
+    _app().edit().putBoolean(PREFIX_SYSTEM_ROTATION + displayName, v).apply();
   }
 
   public static long getLaunchTime(String packageName) {

@@ -242,6 +242,11 @@ public class DisplayDetailFragment extends Fragment {
             }
           });
 
+      MaterialSwitch systemRotationSwitch = view.findViewById(R.id.system_rotation_switch);
+      systemRotationSwitch.setChecked(Pref.getSystemRotation(display.getName()));
+      systemRotationSwitch.setOnCheckedChangeListener(
+          (b, checked) -> Pref.setSystemRotation(display.getName(), checked));
+
       MaterialSwitch floatingSwitch = view.findViewById(R.id.floating_button_switch);
       floatingSwitch.setChecked(Pref.getFloatingButton(display.getName()));
       floatingSwitch.setOnCheckedChangeListener(
