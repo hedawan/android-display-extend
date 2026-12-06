@@ -1,4 +1,6 @@
 .gradle
+# Generated locally by updateDaemonJvm; CI pins JDK 21 via setup-java.
+/gradle/gradle-daemon-jvm.properties
 /local.properties
 /.idea
 .DS_Store
