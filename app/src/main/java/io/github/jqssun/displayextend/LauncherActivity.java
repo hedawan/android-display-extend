@@ -14,12 +14,14 @@ import android.os.RemoteException;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Display;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-import com.google.android.material.chip.Chip;
+import com.google.android.material.appbar.MaterialToolbar;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,6 +72,12 @@ public class LauncherActivity extends AppCompatActivity {
     targetDisplayId = getIntent().getIntExtra(EXTRA_TARGET_DISPLAY_ID, Display.DEFAULT_DISPLAY);
 
     setContentView(R.layout.activity_launcher);
+    MaterialToolbar toolbar = findViewById(R.id.toolbar);
+    setSupportActionBar(toolbar);
+    if (getSupportActionBar() != null) {
+      getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+      getSupportActionBar().setTitle(R.string.cast_single_app);
+    }
     TvFocus.attach(getWindow());
 
     DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
@@ -81,14 +89,6 @@ public class LauncherActivity extends AppCompatActivity {
 
     RecyclerView recyclerView = findViewById(R.id.app_list);
     recyclerView.setLayoutManager(new LinearLayoutManager(this));
-
-    Chip showAllChip = findViewById(R.id.menu_button);
-    showAllChip.setChecked(Pref.getShowAllApps());
-    showAllChip.setOnCheckedChangeListener(
-        (chip, isChecked) -> {
-          Pref.setShowAllApps(isChecked);
-          _refreshAppSections();
-        });
 
     com.google.android.material.textfield.TextInputEditText searchBox =
         findViewById(R.id.search_box);
@@ -115,6 +115,37 @@ public class LauncherActivity extends AppCompatActivity {
             targetDisplayId);
     recyclerView.setAdapter(adapter);
     _refreshAppSections();
+  }
+
+  @Override
+  public boolean onCreateOptionsMenu(Menu menu) {
+    getMenuInflater().inflate(R.menu.launcher_menu, menu);
+    return true;
+  }
+
+  @Override
+  public boolean onPrepareOptionsMenu(Menu menu) {
+    MenuItem item = menu.findItem(R.id.action_show_system_apps);
+    if (item != null) {
+      item.setChecked(Pref.getShowAllApps());
+    }
+    return super.onPrepareOptionsMenu(menu);
+  }
+
+  @Override
+  public boolean onOptionsItemSelected(MenuItem item) {
+    if (item.getItemId() == android.R.id.home) {
+      getOnBackPressedDispatcher().onBackPressed();
+      return true;
+    }
+    if (item.getItemId() == R.id.action_show_system_apps) {
+      boolean showAll = !item.isChecked();
+      item.setChecked(showAll);
+      Pref.setShowAllApps(showAll);
+      _refreshAppSections();
+      return true;
+    }
+    return super.onOptionsItemSelected(item);
   }
 
   @Override
